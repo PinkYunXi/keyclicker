@@ -183,7 +183,7 @@ A：这是 PyInstaller 单文件版把自身解包到 `%TEMP%` 时失败，**不
 A：SmartScreen 按**文件哈希 + 下载信誉**评估，不是按项目名。旧版 exe 同样未签名（v1.2.4 实测 `NotSigned`，已有 257 次下载），不弹通常是因为旧文件已积累信誉、你本机已经放行过，或下载方式没有带上 Mark-of-the-Web。任何重新构建都会改变哈希，新文件从零开始评估，所以这不是本次 UI 改动引入的 bug。**仅用于你确认过的本地文件**可以右键属性 → 解除锁定，或执行 `Unblock-File .\KeyClicker.exe` 去掉 MOTW；面向用户发布仍应走签名。
 
 **Q：Windows 提示 "Windows 已保护你的电脑" / SmartScreen？**
-A：这是未签名程序的信誉提示，不等于杀毒报毒。**SmartScreen 只认签名与下载信誉，改代码、换打包格式、加版本资源都无法消除。** 临时继续：确认来源和 SHA-256 后点「更多信息 → 仍要运行」。想长期消除：EV 证书通常立即生效；OV / SignPath Foundation 等开源签名可能仍需信誉积累；或者改用源码运行。仓库的 Release 工作流已内置 PFX 签名支持，配置见 [docs/RELEASING.md](docs/RELEASING.md)。
+A：这是未签名程序的信誉提示，不等于杀毒报毒。**SmartScreen 只认签名与下载信誉，改代码、换打包格式、加版本资源都无法消除。** 临时继续：确认来源和 SHA-256 后点「更多信息 → 仍要运行」。想长期改善：签名能让发布者身份稳定，但 **OV / EV 首次下载仍可能提示**，信誉需要积累（微软 2024 年起不再把 EV 当作即时绕过）；**官方唯一保证无提示的是 Microsoft Store（MSIX，商店重新签名）**，或者改用源码运行。仓库的 Release 工作流已内置 PFX 签名支持，配置见 [docs/RELEASING.md](docs/RELEASING.md)。
 
 **Q：Windows Defender / 杀毒软件报毒？**
 A：PyInstaller 产物被启发式误报很常见，键盘钩子类工具更容易触发。优先用目录版、核对 SHA-256、从源码构建，或向 Microsoft 提交误报；**不要把关闭杀软作为长期方案**。
@@ -294,7 +294,7 @@ SECURITY.md                      安全与隐私说明
 - **性能**：F6 / 全部停止改为批量通知再收尾，不再一个任务等 0.8 秒；停止超时从 0.8s 收到 0.25s
 - **性能**：窗口枚举时虚拟屏幕尺寸只取一次（旧版每个窗口 4 次 Win32 调用）；窗口下拉列表不变时复用条目；定时序列启动时只解析一次键名
 - **发布**：新增 GitHub Actions CI 与 tag 触发的 Release 工作流，使用自动 `GITHUB_TOKEN`，**不需要任何 API Key / PAT**；同时构建单文件 exe 与 onedir 便携目录 zip，上传两者及各自 SHA-256；详见 [docs/RELEASING.md](docs/RELEASING.md)
-- **签名**：Release 工作流增加可选 PFX 代码签名（两个 Secret），在打包 zip / 计算哈希前签名并校验两个 exe；签名失败会阻断发布，未配置则自动跳过。**SmartScreen 只能靠签名 / 信誉消除，不能靠改代码解决**
+- **签名**：Release 工作流增加可选 PFX 代码签名（两个 Secret），在打包 zip / 计算哈希前签名并校验两个 exe；签名失败会阻断发布，未配置则自动跳过。**SmartScreen 只能靠签名 / 信誉或 Microsoft Store 渠道改善，不能靠改代码解决；Store 是官方唯一保证无提示的路径**
 - **修复（打包）**：单文件版在受限环境 / 安全软件下可能报 `Could not create temporary directory!`——新增 `KeyClicker-portable.spec`，目录版运行时不再解包到 `%TEMP%`；两种 exe 都写入 Windows 版本资源（产品名 / 版本可查）
 - **文档**：README 截图更新为 v1.3.0（1280×860），新增发布说明、安全说明与截图生成脚本
 - **测试**：新增 11 个用例（QSS 缓存与主题令牌、自绘图标、任务行图标状态、自适应轮询、防抖保存、空状态、头部 logo、长序列摘要 / 按钮 / 任务行），测试总数 132 → **143**

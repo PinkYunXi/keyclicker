@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | GitHub 仓库写权限 | 是 | 你已经拥有（`PinkYunXi/keyclicker`） |
 | `GITHUB_TOKEN` | **否（自动提供）** | GitHub Actions 自动注入，不要手动创建、不要提交到仓库 |
-| 代码签名证书 | 否 | 只有想消除 Windows SmartScreen「未知发布者」时才需要，见第 5 节 |
+| 代码签名证书 | 否 | 想建立稳定的发布者身份 / 长期信誉时使用；不保证首次下载无提示，见第 5 节 |
 | PyPI / npm 等平台令牌 | 否 | 本项目不发包到这些平台 |
 | 任何第三方 API Key | 否 | 程序纯本地运行，不联网、不调用外部 API |
 
@@ -115,11 +115,11 @@ git push origin v1.3.0
 
 | 方式 | 效果 / 条件 |
 | --- | --- |
-| EV 代码签名证书 | 通常能立即获得 SmartScreen 信任；付费，需身份 / 企业验证 |
+| EV 代码签名证书 | 签名身份稳定，但**首次下载仍可能提示**；微软 2024 起不再保证即时信任；付费，需身份 / 企业验证 |
 | OV 代码签名证书 | 显示发布者；新版本仍可能需要下载量积累信誉；付费 |
 | SignPath Foundation | 面向开源项目的免费代码签名，需申请与审核 |
 | 其他 CA 的 OV / 开源优惠证书 | 需询价、身份验证；部分渠道的开源项目可能已停办，先确认 |
-| Microsoft Store | 商店安装不经过 SmartScreen；需 MSIX 打包 / 审核，键盘钩子与管理员权限可能受限 |
+| Microsoft Store（MSIX） | **官方保证无 SmartScreen**（商店重新签名）；需 MSIX 打包 / 审核，键盘钩子与管理员权限可能受限 |
 | 从源码运行 | 用已签名的 Python 解释器启动，不触发 SmartScreen；用户需安装 Python |
 
 **仓库已内置可选签名步骤。** 在 **Settings → Secrets and variables → Actions**
@@ -179,7 +179,7 @@ git push origin v1.3.0
 - 签名失败或 `Get-AuthenticodeSignature` 不是 `Valid` 时，发布工作流会直接失败；
 - **EV 证书常以硬件令牌 / 云 HSM 交付，未必能导出 PFX**；CI 签名前先确认证书可导出，
   否则需要改用 SignPath、Azure Trusted Signing 等云端签名服务；
-- **EV 证书通常能立即消除 SmartScreen；OV 证书即使签名，也可能需要信誉积累**；
+- **OV / EV 首次下载都可能提示，信誉需要积累；EV 自 2024 起也不再保证即时信任**（官方说明：<https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation>）；
 - 没有证书时，最稳妥的“零提示”分发方式是源码运行；exe 只能点「更多信息 → 仍要运行」；
 - **不要建议用户关闭 SmartScreen / Defender 来绕过。**
 
@@ -206,8 +206,7 @@ A：不需要，也不要发。你只在 GitHub **Settings → Secrets and varia
 里添加 `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD`，工作流会自行注入。
 
 **Q：签名后 SmartScreen 一定消失吗？**
-A：不保证。EV 证书通常能立即获得信任；OV / 开源签名仍可能需要下载量积累信誉。
-没有证书时，exe 无法保证不弹 SmartScreen；不想看到提示可以改用源码运行。
+A：不保证。OV / EV 首次下载仍可能提示，信誉需要积累（EV 自 2024 起也不再即时）。官方唯一保证无提示的是 Microsoft Store（MSIX，商店重新签名）或源码运行。
 
 **Q：单文件版和目录版怎么选？**
 A：网络/权限受限、杀软敏感、或单文件版报 `Could not create temporary directory!` 时，

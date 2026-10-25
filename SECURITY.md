@@ -16,7 +16,7 @@ Release 中的 exe 默认**未做代码签名**。Windows SmartScreen 可能提�
 - 确认无误后点「更多信息 → 仍要运行」；
 - 如果单文件版报 `Could not create temporary directory!`，改用
   `KeyClicker-portable.zip`（目录版启动时不解包到 `%TEMP%`）；
-- 不要把关闭杀毒软件作为长期方案。彻底消除 SmartScreen 需要代码签名证书；
+- 不要把关闭杀毒软件作为长期方案。代码签名能建立发布者身份，但 **OV / EV 首次下载仍可能提示**，信誉需要积累；**官方保证无 SmartScreen 的是 Microsoft Store（MSIX）或源码运行**；
   仓库的 Release 工作流已内置可选 PFX 签名，配置两个 Secret 后会自动签名并校验，
   未配置时发布未签名版，SmartScreen 仍可能出现；
 - 不想签名时可从源码运行（使用 Python 官方签名解释器，不触发本程序的 SmartScreen）。
