@@ -1,0 +1,138 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows packages
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Run tests (offscreen Qt)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify tag matches __version__
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          python -c "import keyclicker, os, sys; tag=os.environ['GITHUB_REF_NAME']; ok=(tag == 'v' + keyclicker.__version__); print(f'tag={tag} version={keyclicker.__version__}'); sys.exit(0 if ok else 1)"
+
+      - name: Build single-file exe
+        run: python -m PyInstaller --noconfirm KeyClicker.spec
+
+      - name: Build portable folder (onedir)
+        run: python -m PyInstaller --noconfirm --workpath build-portable --distpath dist KeyClicker-portable.spec
+
+      - name: Sign executables (optional)
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if (-not $env:WINDOWS_CERT_PFX_BASE64) {
+            Write-Host "No WINDOWS_CERT_PFX_BASE64 secret; publishing unsigned builds."
+            exit 0
+          }
+          $kits = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\bin"
+          $signtool = Get-ChildItem $kits -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found on runner" }
+          $pfx = Join-Path $env:RUNNER_TEMP "KeyClicker-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          try {
+            foreach ($file in @("dist\KeyClicker.exe", "dist\KeyClicker\KeyClicker.exe")) {
+              & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:WINDOWS_CERT_PASSWORD /d "KeyClicker" $file
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $file" }
+              $sig = Get-AuthenticodeSignature $file
+              if ($sig.Status -ne "Valid") { throw "signature not valid for $file : $($sig.Status)" }
+              Write-Host "Signed $file"
+            }
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $version = python -c "import keyclicker; print(keyclicker.__version__)"
+          $folder = "dist\\KeyClicker"
+          $readme = @"
+          KeyClicker v$version 便携目录版
+          ================================
+          1. 解压整个文件夹后运行 KeyClicker.exe（不要只拷贝 exe）。
+          2. 这一版启动时不解包到 %TEMP%，如果单文件版提示 Could not create temporary directory!，请用本版。
+          3. 未签名程序首次运行可能触发 SmartScreen：确认来源后点“更多信息 -> 仍要运行”。
+          4. 配置保存在 exe 同目录的 clicker_config.json；整个文件夹拷走即可。
+          5. SHA-256 见 Release 页面的 KeyClicker-portable.zip.sha256。
+          "@
+          Set-Content -Path (Join-Path $folder "使用说明.txt") -Value $readme -Encoding UTF8
+          Remove-Item "dist\\KeyClicker-portable.zip" -Force -ErrorAction SilentlyContinue
+          Compress-Archive -Path $folder -DestinationPath "dist\\KeyClicker-portable.zip" -CompressionLevel Optimal
+          if (-not (Test-Path "dist\\KeyClicker.exe")) { throw "single-file exe missing" }
+          if (-not (Test-Path "dist\\KeyClicker-portable.zip")) { throw "portable zip missing" }
+
+      - name: Write SHA-256 checksums
+        shell: pwsh
+        run: |
+          foreach ($file in @("dist\\KeyClicker.exe", "dist\\KeyClicker-portable.zip")) {
+            $hash = (Get-FileHash -Algorithm SHA256 $file).Hash.ToLower()
+            $name = Split-Path $file -Leaf
+            "$hash  $name" | Set-Content -Encoding ascii "$file.sha256"
+            Get-Content "$file.sha256"
+          }
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KeyClicker-windows-x64
+          path: |
+            dist/KeyClicker.exe
+            dist/KeyClicker.exe.sha256
+            dist/KeyClicker-portable.zip
+            dist/KeyClicker-portable.zip.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Release $tag already exists, uploading assets with --clobber"
+            gh release upload $tag "dist\\KeyClicker.exe" "dist\\KeyClicker.exe.sha256" "dist\\KeyClicker-portable.zip" "dist\\KeyClicker-portable.zip.sha256" --clobber
+          } else {
+            gh release create $tag "dist\\KeyClicker.exe" "dist\\KeyClicker.exe.sha256" "dist\\KeyClicker-portable.zip" "dist\\KeyClicker-portable.zip.sha256" --title "KeyClicker $tag" --generate-notes
+          }

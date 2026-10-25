@@ -89,10 +89,16 @@ class _TempConfig:
         os.close(fd)
         self._orig = kc.CONFIG_PATH
         kc.CONFIG_PATH = self.path
+        # 连“旧配置自动迁移”的源路径也指向不存在的临时文件：
+        # 测试绝不能读到（更不会复制）真实用户的 %APPDATA% 配置。
+        self._orig_user_config = kc._user_config_path
+        kc._user_config_path = lambda: os.path.join(
+            tempfile.gettempdir(), "kc_no_such_user_config.json")
         return self.path
 
     def __exit__(self, *exc):
         kc.CONFIG_PATH = self._orig
+        kc._user_config_path = self._orig_user_config
         try:
             os.remove(self.path)
         except OSError:
@@ -753,6 +759,32 @@ class ThemeTests(unittest.TestCase):
     def test_symbolic_theme_never_depends_on_system(self):
         self.assertIn(kc.system_theme(), kc.THEME_NAMES)
         self.assertEqual(kc.set_current_theme("bogus"), kc.current_theme())
+
+    def test_qss_is_cached_per_theme(self):
+        """换肤不再重复做 Template 替换：同一主题必须返回同一份字符串。"""
+        self.assertIs(kc.make_qss("dark"), kc.make_qss("dark"))
+        self.assertIs(kc.make_qss("light"), kc.make_qss("light"))
+        self.assertIsNot(kc.make_qss("dark"), kc.make_qss("light"))
+
+    def test_modern_tokens_and_selectors_exist(self):
+        for name in kc.THEME_NAMES:
+            theme = kc.THEMES[name]
+            for token in ("header_from", "header_to", "accent_hover",
+                          "accent_soft", "row_hover", "success_soft",
+                          "attention_soft", "danger_soft", "kbd_bg",
+                          "kbd_border", "empty_fg", "divider", "badge_bg",
+                          "content_bg", "sidebar_bg", "card_bg", "row_bg",
+                          "card_border", "nav_selected_bg",
+                          "nav_selected_fg", "page_title_fg"):
+                self.assertIn(token, theme, name)
+            qss = kc.make_qss(name)
+            for selector in ("QFrame#Sidebar", "QWidget#Content",
+                             "QWidget#ContentHeader", "QWidget#Toolbar",
+                             "QFrame#Card", "QPushButton#Nav",
+                             'QLabel[role="pageTitle"]',
+                             'QLabel[role="kbd"]', 'QLabel[role="badge"]',
+                             'QLabel[role="emptyTitle"]'):
+                self.assertIn(selector, qss, name)
 
 
 # ══════════════════════════════════════════════════════════
@@ -1572,8 +1604,8 @@ class ForegroundOnlyTests(unittest.TestCase):
         with open(os.path.join(ROOT, "keyclicker.py"), encoding="utf-8") as f:
             cls.src = f.read()
 
-    def test_version_is_124(self):
-        self.assertEqual(kc.__version__, "1.2.4")
+    def test_version_is_130(self):
+        self.assertEqual(kc.__version__, "1.3.0")
 
     def test_no_background_delivery_leftovers(self):
         for bad in ("post_keys", "send_mode", "SEND_MODES", "send_mode_combo",
@@ -1690,6 +1722,124 @@ class PerfPolishTests(unittest.TestCase):
                 win.close()
                 app.setStyleSheet("")
         kc.set_current_theme(before)
+
+
+# ══════════════════════════════════════════════════════════
+#  20. v1.3.0 现代界面与性能：自绘图标 / 自适应轮询 / 防抖保存
+# ══════════════════════════════════════════════════════════
+class ModernUiPerfTests(unittest.TestCase):
+    """v1.3.0：头部品牌区、自绘图标按钮、自适应轮询、防抖保存。"""
+
+    def setUp(self):
+        self.cfg = _TempConfig()
+        self.cfg.__enter__()
+        self.win = kc.MainWindow()
+
+    def tearDown(self):
+        self.win.close()
+        self.cfg.__exit__(None, None, None)
+
+    def test_header_logo_is_loaded(self):
+        self.assertTrue(hasattr(self.win, "logo_lb"))
+        if not kc.app_icon().isNull():
+            self.assertFalse(self.win.logo_lb.pixmap().isNull())
+        self.assertTrue(hasattr(self.win, "local_hint"))
+        self.assertIn("不联网", self.win.local_hint.text())
+
+    def test_glyph_button_paints_without_font_glyphs(self):
+        btn = kc.GlyphButton("play")
+        self.assertEqual(btn.glyph(), "play")
+        btn.set_glyph("pause")
+        self.assertEqual(btn.glyph(), "pause")
+        btn.set_glyph("pause")           # 重复设置不应出问题
+        self.assertFalse(btn.grab().isNull())
+
+    def test_task_row_play_icon_follows_state(self):
+        panel = self.win.panels[0]
+        task = kc.ClickTask(FAKE_KEY, 50)
+        panel.page.tasks.append(task)
+        panel._rebuild_rows()
+        row = panel.rows[0]
+        task.start()
+        try:
+            time.sleep(0.05)
+            row.refresh()
+            self.assertEqual(row.btn_play.glyph(), "pause")
+            self.assertEqual(row.status_lb.text(), "运行中")
+            task.toggle_pause()
+            row.refresh()
+            self.assertEqual(row.btn_play.glyph(), "play")
+            self.assertEqual(row.status_lb.text(), "已暂停")
+        finally:
+            task.stop()
+        row.refresh()
+        self.assertEqual(row.btn_play.glyph(), "play")
+        self.assertEqual(row.status_lb.text(), "已停止")
+
+    def test_poll_interval_adapts_to_running_tasks(self):
+        panel = self.win.panels[0]
+        task = kc.ClickTask(FAKE_KEY, 50)
+        panel.page.tasks.append(task)
+        self.win._sync_poll_interval()
+        self.assertEqual(self.win.poller.interval(), kc.POLL_IDLE_MS)
+        task.start()
+        try:
+            self.win._sync_poll_interval()
+            self.assertEqual(self.win.poller.interval(), kc.POLL_ACTIVE_MS)
+            self.assertLess(kc.POLL_ACTIVE_MS, kc.POLL_IDLE_MS)
+        finally:
+            task.stop()
+        self.win._sync_poll_interval()
+        self.assertEqual(self.win.poller.interval(), kc.POLL_IDLE_MS)
+
+    def test_save_is_debounced_and_flushed_on_close(self):
+        panel = self.win.panels[0]
+        panel.click_key.setText("ctrl+f9")
+        panel._add_task()
+        self.assertTrue(self.win._save_timer.isActive(),
+                        "新增任务后应立即启动防抖保存计时器")
+        self.win.close()
+        with open(kc.CONFIG_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        keys = [t.get("keys") for p in data["pages"] for t in p.get("tasks", [])]
+        self.assertIn("ctrl+f9", keys)
+
+    def test_empty_state_visibility_tracks_task_count(self):
+        panel = self.win.panels[0]
+        self.assertFalse(panel.empty_box.isHidden())
+        panel.click_key.setText("a")
+        panel._add_task()
+        self.assertTrue(panel.empty_box.isHidden())
+        panel._clear_all()
+        self.assertFalse(panel.empty_box.isHidden())
+
+    def test_summarize_sequence_keeps_short_text(self):
+        self.assertEqual(kc.summarize_sequence([]), "")
+        self.assertEqual(kc.summarize_sequence(["a", "ctrl+f9"]),
+                         "a → ctrl+f9")
+
+    def test_summarize_sequence_compacts_long_text(self):
+        seq = [f"1+{i}" for i in range(1, 21)]
+        summary = kc.summarize_sequence(seq)
+        self.assertLess(len(summary), 60)
+        self.assertIn("共 20 步", summary)
+        self.assertTrue(summary.startswith("1+1"))
+
+    def test_long_sequence_does_not_expand_the_row(self):
+        panel = self.win.panels[0]
+        seq = [f"1+{i}" for i in range(1, 21)]
+        panel._timer_seq = seq
+        panel._refresh_seq_btn()
+        self.assertIn("共 20 步", panel.seq_btn.text())
+        self.assertIn("1+20", panel.seq_btn.toolTip())
+
+        task = kc.TimerTask(seq, 0, 10, 200)
+        panel.page.tasks.append(task)
+        panel._rebuild_rows()
+        row = panel.rows[0]
+        self.assertIn("共 20 步", row.key_lb.full_text())
+        self.assertIn("1+20", row.key_lb.toolTip())
+        self.assertLessEqual(row.key_lb.maximumWidth(), 520)
 
 
 if __name__ == "__main__":

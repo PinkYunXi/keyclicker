@@ -96,6 +96,7 @@ exe = EXE(
     [],
     name="KeyClicker",
     icon="logo.ico",           # exe 图标（含 16~256 多尺寸帧）
+    version="version_info.txt",  # Windows 文件属性里的产品名 / 版本
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
